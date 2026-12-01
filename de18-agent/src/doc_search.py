@@ -48,11 +48,27 @@ def doc_search(db_path: str, query: str, top_k: int = 5) -> list[DocHit]:
     return hits[:top_k]
 
 
+def region_search(db_path: str, query: str) -> list[tuple[str, str]]:
+    """Tìm mã vùng có tên xuất hiện trong câu truy vấn (CSDL thật có bảng `regions`)."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='regions'"
+        ).fetchone()
+        rows = conn.execute("SELECT region_code, name_vi FROM regions").fetchall() if has_table else []
+    finally:
+        conn.close()
+    q = _normalize(query)
+    return [(code, name) for code, name in rows if _normalize(name) in q]
+
+
 def doc_search_as_observation(db_path: str, query: str, top_k: int = 5) -> str:
     hits = doc_search(db_path, query, top_k)
-    if not hits:
+    regions = region_search(db_path, query)
+    if not hits and not regions:
         return "Không tìm thấy chỉ tiêu nào khớp từ khoá."
     lines = [f"{h.indicator_id} | {h.name_vi} ({h.unit}) | lĩnh vực: {h.scope}" for h in hits]
+    lines += [f"region_code={code} | {name}" for code, name in regions]
     return "\n".join(lines)
 
 

@@ -18,13 +18,18 @@ hoặc môi trường sản xuất thật.
 from __future__ import annotations
 
 import ast
-import resource
 import subprocess
 import sys
 import tempfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
+
+# Module `resource` và `preexec_fn` chỉ có trên Unix.
+# Trên Windows: KHÔNG giới hạn RAM/CPU, chỉ có timeout.
+IS_WINDOWS = sys.platform == "win32"
+if not IS_WINDOWS:
+    import resource
 
 # Các tên/module bị cấm xuất hiện trong code — chặn truy cập mạng, hệ thống,
 # file ngoài sandbox, và các cách "lách" qua eval/exec/import động.
@@ -112,14 +117,22 @@ def python_exec(
         """)
         script_path.write_text(header + "\n" + code, encoding="utf-8")
 
+        run_kwargs = {}
+        if not IS_WINDOWS:
+            run_kwargs["preexec_fn"] = _limit_resources(max_mem_mb * 1024 * 1024, timeout + 1)
+
         try:
             proc = subprocess.run(
-                [sys.executable, "-I", str(script_path)],  # -I: cô lập khỏi env/site của host
+                # -I: cô lập khỏi env/site của host; -X utf8: stdout/stderr của
+                # tiến trình con luôn là UTF-8 (Windows mặc định dùng cp125x).
+                [sys.executable, "-I", "-X", "utf8", str(script_path)],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 cwd=d,
-                preexec_fn=_limit_resources(max_mem_mb * 1024 * 1024, timeout + 1),
+                **run_kwargs,
             )
         except subprocess.TimeoutExpired:
             return SandboxResult(ok=False, output="", error=f"ERROR: timeout sau {timeout}s")

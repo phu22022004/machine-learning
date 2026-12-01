@@ -43,8 +43,9 @@ def seed(seed_value: int = 42) -> None:
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     conn.executemany(
-        "INSERT INTO indicators VALUES (?, ?, ?, ?, ?)",
-        [(iid, name, unit, scope, f"Chỉ tiêu mẫu: {name} ({unit})") for iid, name, unit, scope in INDICATORS],
+        "INSERT INTO indicators (indicator_id, name_vi, unit, scope, definition, kind) VALUES (?, ?, ?, ?, ?, ?)",
+        [(iid, name, unit, scope, f"Chỉ tiêu mẫu: {name} ({unit})", "ty_le" if unit == "%" else "tong")
+         for iid, name, unit, scope in INDICATORS],
     )
     conn.executemany("INSERT INTO sources VALUES (?, ?, ?, ?, ?)", SOURCES)
 

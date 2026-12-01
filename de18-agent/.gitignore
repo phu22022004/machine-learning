@@ -6,3 +6,4 @@ data/sample.db
 .venv/
 data/questions.jsonl
 data/traces/
+eval/questions.jsonl
