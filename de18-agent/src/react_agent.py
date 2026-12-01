@@ -30,7 +30,9 @@ Final Answer: <con số> | Sources: <source_id, cách nhau bởi dấu phẩy>
 Quy tắc:
 - sql_query chỉ nhận câu lệnh SELECT trên SQLite.
 - python_exec dùng để tính toán (ví dụ phần trăm tăng trưởng), không có mạng.
-- doc_search dùng để tìm đúng indicator_id trước khi viết sql_query.
+- doc_search dùng để tìm đúng indicator_id (và mã vùng) trước khi viết sql_query.
+- CSDL: observations(indicator_id, region_code, year, value, source_id);
+  regions(region_code, name_vi), 'VN' là cả nước; indicators(indicator_id, name_vi, unit, ...).
 - Luôn trích nguồn source_id lấy được từ sql_query, không bịa số liệu.
 """
 

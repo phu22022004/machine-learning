@@ -18,10 +18,13 @@ de18-agent/
     mcts.py              # MCTS/UCT trên chuỗi suy luận (A.3)
     eval_harness.py       # Khung đánh giá: accuracy, tool call, token, latency, an toàn (A.4)
   data/
-    schema.sql          # Schema CSDL: observations, indicators, sources, region_map
+    schema.sql          # Schema CSDL: observations, indicators, sources, regions, region_map
+    real/ngtk2025_vung.csv # Số liệu THẬT trích từ Niên giám Thống kê 2025 (cả nước + 6 vùng)
+    build_real_db.py      # Kiểm tra + nạp CSV thật -> data/real.db (D.1)
     seed_sample_data.py   # Dữ liệu MẪU (bịa, không phải số liệu GSO thật) để test pipeline
   scripts/
     gen_questions.py      # Sinh bộ câu hỏi từ template (D.2)
+    extract_ngtk_browser.js # Trích lại CSV thật từ PDF Niên giám (chạy trong console trình duyệt)
   tests/
     test_sandbox.py       # Kiểm tra sandbox chặn mạng, chặn lệnh nguy hiểm, có timeout
     test_react_smoke.py    # Chạy thử ReAct với FakeLLMClient (không cần model thật)
@@ -36,6 +39,33 @@ pip install -r requirements.txt
 python data/seed_sample_data.py          # tạo data/sample.db với dữ liệu MẪU
 python -m pytest tests/ -v               # chạy test, dùng FakeLLMClient
 ```
+
+## Dữ liệu thật (D.1) và bộ 400 câu hỏi (D.2)
+
+```bash
+cd de18-agent
+python data/build_real_db.py     # tạo data/real.db từ data/real/ngtk2025_vung.csv, kiểm tra tổng vùng = cả nước
+python -m scripts.gen_questions --db data/real.db --out data/questions.jsonl --limit 400
+```
+
+- **Nguồn:** Niên giám Thống kê quốc gia 2025, Cục Thống kê, xuất bản 7/2026
+  ([trang ấn phẩm](https://www.nso.gov.vn/default/2026/07/nien-giam-thong-ke-2025/),
+  [PDF](https://www.nso.gov.vn/wp-content/uploads/2026/07/NG-TOAN-QUOC-2025-1.pdf)).
+- **Phạm vi:** 30 chỉ tiêu, 5 lĩnh vực (dân số 5, lao động 6, doanh nghiệp 5, giáo dục 6, y tế 8),
+  cả nước + 6 vùng, 750 quan sát. Dân số/lao động: 2020-2025; doanh nghiệp: 2020-2024 hoặc 2025.
+  Giáo dục và y tế cấp vùng chỉ có năm 2025 (Niên giám không có chuỗi vùng), nên thêm chuỗi
+  cả nước nhiều năm từ biểu 333 (giáo viên, học sinh) và 340 (giường bệnh, bác sĩ).
+- **6 vùng là vùng MỚI** theo Phụ lục 34 tỉnh của Niên giám 2025 (sau sắp xếp tỉnh 01/7/2025):
+  `DBSH`, `TDMNPB`, `BTB` (Bắc Trung Bộ), `DHNTB_TN` (Duyên hải Nam Trung Bộ và Tây Nguyên),
+  `DNB`, `DBSCL`. Cục Thống kê đã tính lại số các năm cũ theo địa giới mới, nên chuỗi so sánh
+  được qua các năm. Mã `KXD` = dòng "Không xác định" (doanh nghiệp dầu khí... không phân bổ
+  về vùng), chỉ có ở biểu 55, 56, 66, giữ lại để tổng vùng khớp cả nước, không dùng sinh câu hỏi.
+- **Kiểm tra:** `build_real_db.py` từ chối nạp nếu tổng 6 vùng (+ KXD) lệch cả nước quá 0,2% ở
+  bất kỳ chỉ tiêu cộng dồn nào. File CSV khớp từng byte với kết quả chạy lại
+  `scripts/extract_ngtk_browser.js` (so SHA-256).
+- **Câu hỏi:** template phụ thuộc loại chỉ tiêu (`indicators.kind`): tỷ trọng vùng chỉ hỏi với
+  đại lượng cộng dồn; với tỷ lệ (%, ‰...) hỏi chênh lệch (điểm %) thay vì "% tăng trưởng", và
+  không hỏi CAGR. Lấy mẫu 400 câu chia đều 3 mức khó, xoay vòng giữa các template (seed 42).
 
 ## Chạy với model thật
 
@@ -68,6 +98,6 @@ giản (A.1) trên máy GTX 1650 cũng được.
 
 ## Ghi chú quan trọng — đọc trước khi dùng cho báo cáo thật
 
-- **`data/seed_sample_data.py` chỉ tạo dữ liệu BỊA để test code chạy được.** Số liệu thật phải lấy từ Niên giám Thống kê (GSO/Cục Thống kê) — việc này do TV2 phụ trách, chưa làm trong phiên này.
+- **`data/seed_sample_data.py` chỉ tạo dữ liệu BỊA để test code chạy được.** Số liệu thật dùng cho báo cáo nằm ở `data/real/` và `data/real.db` (xem mục "Dữ liệu thật" ở trên).
 - **Sandbox trong `sandbox.py` chạy bằng subprocess, KHÔNG phải Docker**, vì môi trường code này không có Docker daemon chạy được. Nó áp dụng: giới hạn RAM/CPU qua `resource`, timeout, kiểm tra AST để chặn các import nguy hiểm (`socket`, `requests`, `urllib`, `os.system`, `subprocess`...). Đây là sandbox "best-effort", **không cô lập mạnh như Docker `--network none`** — nếu máy nhóm có Docker chạy được, nên đổi sang dùng Docker (code mẫu Docker có trong tài liệu kế hoạch, mục 6.4a).
 - **Chưa kết nối với LLM thật** trong phiên này — mọi test dùng `FakeLLMClient` (trả lời giả, cố định) để kiểm tra luồng code chạy đúng, không phải chất lượng suy luận thật.

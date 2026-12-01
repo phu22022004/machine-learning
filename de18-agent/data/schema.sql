@@ -16,7 +16,17 @@ CREATE TABLE IF NOT EXISTS indicators (
   name_vi      TEXT NOT NULL,
   unit         TEXT NOT NULL,
   scope        TEXT NOT NULL,   -- lĩnh vực: dân số / lao động / giáo dục / y tế / doanh nghiệp
-  definition   TEXT
+  definition   TEXT,
+  -- Loại chỉ tiêu, quyết định template câu hỏi nào có nghĩa (scripts/gen_questions.py):
+  --   'tong'  : đại lượng cộng dồn được (dân số, số doanh nghiệp...) -> hỏi tăng trưởng %, CAGR, tỷ trọng vùng/cả nước
+  --   'muc'   : mức bình quân, không cộng dồn (năng suất lao động...) -> hỏi tăng trưởng %, CAGR, không hỏi tỷ trọng
+  --   'ty_le' : tỷ lệ/tỷ số (%, ‰, số con/phụ nữ...) -> hỏi chênh lệch (điểm), không hỏi % tăng trưởng hay tỷ trọng
+  kind         TEXT NOT NULL DEFAULT 'muc'
+);
+
+CREATE TABLE IF NOT EXISTS regions (
+  region_code TEXT PRIMARY KEY,  -- 'VN' hoặc mã vùng kinh tế
+  name_vi     TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sources (
