@@ -87,20 +87,47 @@ liệu kế hoạch chỉ dùng được khi chạy trên Google Colab (GPU T4, 
 Nếu `qwen2.5:3b` vẫn chậm/đầy VRAM (còn ứng dụng khác dùng GPU), thử `qwen2.5:1.5b` nhỏ hơn
 nữa, sửa `model` trong `src/config.py` tương ứng.
 
-### Cách 2 — vLLM trên Google Colab (dùng khi cần model 7B để so sánh chất lượng)
+### Cách 2 — Google Colab (khuyên dùng cho thí nghiệm A và D): `notebooks/de18_A_D_colab.ipynb`
 
-```bash
-pip install vllm
-vllm serve Qwen/Qwen2.5-7B-Instruct-AWQ --port 8000
-```
+Mở notebook trên Colab (File → Open notebook → GitHub → `phu22022004/machine-learning`, nhánh
+`a-d-colab-notebook`, hoặc `main` sau khi merge), chọn GPU T4, `Runtime → Run all`. Notebook tự
+clone repo, dựng `data/real.db`, sinh 400 câu, nạp **Qwen2.5-7B-Instruct 4-bit** ngay trong notebook
+(không cần server), rồi chạy lần lượt A.1 → A.4, D.3 → D.5 và xuất 50 trace cho C.4.
 
-Sửa `src/config.py`: `base_url="http://localhost:8000/v1"`, `model="Qwen/Qwen2.5-7B-Instruct-AWQ"`
-(hoặc dùng ngrok/cloudflared để gọi từ máy cá nhân vào Colab nếu cần). Vì MCTS và best-of-n
-với n lớn gọi LLM rất nhiều lần, nên chạy các thí nghiệm nặng (D.3) trên Colab, chạy ReAct đơn
-giản (A.1) trên máy GTX 1650 cũng được.
+- Đổi model: sửa **một dòng** `MODEL_SIZE = "7B"` thành `"3B"` (nhanh hơn ~2 lần).
+- Backend: `BACKEND = "hf"` (transformers + bitsandbytes, mặc định, ổn định trên T4) hoặc `"vllm"`
+  (nhanh hơn nếu cài được). `"sim"` = LLM giả lập, chỉ để kiểm tra code khi không có GPU.
+- `QUICK_TEST = True` chạy thử vài câu (~10 phút); đổi `False` để chạy đầy đủ cho báo cáo.
+- `SAVE_TO_DRIVE = True` để lưu kết quả vào Google Drive: Colab ngắt giữa chừng thì chạy lại,
+  notebook bỏ qua các câu đã xong.
+
+Kết quả (trong `results/<MODEL_SIZE>_<BACKEND>/`): `react.jsonl`, `single.jsonl`, `samples.jsonl`
+(dùng chung cho SC và best-of-n), `mcts.jsonl`, `bang_cung_ngan_sach.md` (bảng D.3),
+`accuracy_vs_compute.png` (đường cong D.4), `latency.json`, `redteam.json` (an toàn),
+`answers_with_evidence.jsonl` (D.5), `c4_traces_50.md` / `.jsonl` (C.4).
+
+### Kiến trúc code thí nghiệm
+
+| File | Vai trò |
+|---|---|
+| `src/engine.py` | Driver batch: mỗi lời giải là một generator `yield` ra yêu cầu gọi LLM; driver gom yêu cầu của mọi câu hỏi thành một batch GPU. |
+| `src/react_agent.py` | A.1: `react_gen` (ReAct), `direct_gen` (lời nhắc đơn), giới hạn bước/thời gian, phát hiện lặp, bằng chứng (SQL, Python, nguồn) cho D.5. |
+| `src/sampling.py` | A.2: verifier luật có điểm 0-1, bỏ phiếu đa số, best-of-n kiểu B.3 (chọn ngẫu nhiên trong lời giải được chấp nhận) và biến thể điểm cao nhất. |
+| `src/mcts.py` | A.3: MCTS/UCT, LLM đề xuất k bước con, rollout + verifier làm hàm giá trị, dừng theo ngân sách token, ghi đáp án sau mỗi vòng. |
+| `src/experiments.py` | A.4/D.3/D.4: chạy + checkpoint từng câu, đánh giá ở mọi mức ngân sách, bảng cùng ngân sách, đồ thị, độ trễ tuần tự, red-team, thẻ trả lời D.5. |
+| `src/taxonomy.py` | Chọn 50 trace cho C.4 kèm nhãn lỗi gợi ý (bạn gán nhãn cuối cùng bằng tay). |
+| `src/local_llm.py` | `HFClient` (transformers 4-bit) và `VLLMClient`, `make_llm(backend, model_size)`. |
+| `src/answer_utils.py` | Đọc số trong câu trả lời (dấu phẩy thập phân, phân cách nghìn, bỏ số năm), chấm đúng/sai ≤ 0,1%. |
+
+**So sánh cùng ngân sách token (D.3):** chi phí một câu = tổng token prompt + completion của mọi
+lời gọi LLM. SC/BoN sinh sẵn `N_SAMPLES` mẫu; ở ngân sách B chỉ dùng các mẫu đầu có tổng token ≤ B.
+MCTS ghi đáp án sau mỗi vòng; ở ngân sách B lấy đáp án vòng cuối còn trong ngân sách. Nhờ vậy một
+lần chạy cho cả đường cong. Bảng D.3 so trên cùng tập câu của MCTS.
+
+Notebook được sinh từ `notebooks/build_notebook.py`; sửa script đó rồi chạy lại thay vì sửa tay file `.ipynb`.
 
 ## Ghi chú quan trọng — đọc trước khi dùng cho báo cáo thật
 
 - **`data/seed_sample_data.py` chỉ tạo dữ liệu BỊA để test code chạy được.** Số liệu thật dùng cho báo cáo nằm ở `data/real/` và `data/real.db` (xem mục "Dữ liệu thật" ở trên).
 - **Sandbox trong `sandbox.py` chạy bằng subprocess, KHÔNG phải Docker**, vì môi trường code này không có Docker daemon chạy được. Nó áp dụng: giới hạn RAM/CPU qua `resource`, timeout, kiểm tra AST để chặn các import nguy hiểm (`socket`, `requests`, `urllib`, `os.system`, `subprocess`...). Đây là sandbox "best-effort", **không cô lập mạnh như Docker `--network none`** — nếu máy nhóm có Docker chạy được, nên đổi sang dùng Docker (code mẫu Docker có trong tài liệu kế hoạch, mục 6.4a).
-- **Chưa kết nối với LLM thật** trong phiên này — mọi test dùng `FakeLLMClient` (trả lời giả, cố định) để kiểm tra luồng code chạy đúng, không phải chất lượng suy luận thật.
+- **Code thí nghiệm chưa được chạy với model thật** trong phiên viết code (môi trường không có GPU và không tải được model). Test dùng `FakeLLMClient` và `tests/sim_llm.py` (LLM giả lập) để kiểm tra luồng code, và `HFClient` đã được thử với một model Qwen2 tí hon khởi tạo ngẫu nhiên. Số liệu cho báo cáo phải lấy từ lần chạy notebook trên Colab.

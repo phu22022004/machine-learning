@@ -28,7 +28,7 @@ Nếu cần model 7B để so sánh chất lượng, chạy trên Google Colab (
 
 ## Trạng thái code hiện tại (đã xong, đã test — xem lịch sử commit để biết chi tiết)
 
-Toàn bộ code nằm trong `de18-agent/`. Đã làm và đã có test (21 test, chạy qua
+Toàn bộ code nằm trong `de18-agent/`. Đã làm và đã có test (35 test, chạy qua
 `FakeLLMClient`, không cần model thật):
 
 - `src/sandbox.py` — tool `python_exec`: sandbox bằng subprocess (KHÔNG phải Docker, vì môi
@@ -61,11 +61,12 @@ cách chạy với Ollama thật.
 1. ~~**D.1 — Dữ liệu thật**~~ — XONG, xem mục trạng thái ở trên.
 2. **D.2 — 400 câu hỏi thật:** `python data/build_real_db.py` rồi `python -m scripts.gen_questions
    --db data/real.db --out eval/questions.jsonl --limit 400` (đã chạy được), còn duyệt tay ~30 câu.
-3. **Kết nối model thật:** cài Ollama, `ollama pull qwen2.5:3b`, kiểm tra `python -m
-   src.react_agent --db data/real.db --question "..."` chạy đúng.
-4. **D.3/D.4 — Chạy thí nghiệm:** dùng `src/eval_harness.py` chạy cả 5 phương pháp (prompt
-   đơn, ReAct trên toàn bộ 400 câu; self-consistency, best-of-n trên ~100 câu; MCTS trên
-   ~30 câu — xem lý do giới hạn ở tài liệu kế hoạch mục 2.1), vẽ đồ thị accuracy theo token.
+3. **Code A + D cho Colab — XONG (1/12/2026, nhánh `a-d-colab-notebook`):**
+   `notebooks/de18_A_D_colab.ipynb` (sinh từ `notebooks/build_notebook.py`) chạy toàn bộ A.1-A.4,
+   D.3-D.5 và xuất 50 trace cho C.4. Model: Qwen2.5-7B-Instruct 4-bit (`MODEL_SIZE` đổi sang "3B" một dòng).
+   Code: `src/engine.py` (batch generator), `src/experiments.py`, `src/taxonomy.py`, `src/local_llm.py`.
+4. **Chạy notebook trên Colab** với `QUICK_TEST=False`, lấy `results/7B_hf/` cho báo cáo (bảng cùng
+   ngân sách, đồ thị, latency, red-team). Chưa có kết quả với model thật.
 5. **C.3:** cần cái cây MCTS giảng viên cung cấp đề mới giải được — hỏi người có đề.
 6. **Báo cáo + slide:** ghép phần lý thuyết (B, C) từ tài liệu kế hoạch với kết quả thực
    nghiệm D.
@@ -75,6 +76,7 @@ cách chạy với Ollama thật.
 - Không viết tay đáp số câu hỏi — luôn tính bằng code từ CSDL.
 - Không sửa `sandbox.py` để cho phép mạng — tool `python_exec` phải luôn chạy cô lập.
 - Chạy `python -m pytest de18-agent/tests/ -v` trước khi commit, đảm bảo không phá test cũ.
+- Sửa notebook qua `notebooks/build_notebook.py` rồi sinh lại, không sửa tay `.ipynb`.
 - `data/sample.db`, `data/real.db`, `eval/questions.jsonl`, `data/traces/` là file sinh ra, đã có trong
   `.gitignore` — không commit các file này (nhất là khi đã có dữ liệu thật, để tránh nhầm
   dữ liệu mẫu với dữ liệu thật, và tránh file CSDL lớn trong git).

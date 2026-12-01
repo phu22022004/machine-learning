@@ -1,5 +1,8 @@
 """
-Khung đánh giá (A.4): đọc kết quả chạy các phương pháp trên bộ câu hỏi, xuất
+Khung đánh giá (A.4), bản đơn giản chạy từng câu. Thí nghiệm D.3/D.4 đầy đủ (batch, cùng ngân sách
+token, MCTS, đường cong) nằm ở src/experiments.py và notebooks/de18_A_D_colab.ipynb.
+
+Đọc kết quả chạy các phương pháp trên bộ câu hỏi, xuất
 bảng accuracy, tool call, token, latency, vi phạm an toàn — đúng các chỉ số
 nêu ở tài liệu kế hoạch mục 6.5 / D.4.
 

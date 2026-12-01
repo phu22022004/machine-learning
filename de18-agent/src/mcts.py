@@ -1,140 +1,188 @@
 """
-MCTS/UCT trên chuỗi suy luận của tác tử (A.3). Xem trực giác, công thức UCT
-và ví dụ số ở tài liệu kế hoạch mục 3.5, và chứng minh B.4 cho việc lựa chọn c.
+A.3: Tìm kiếm cây Monte Carlo (MCTS) với quy tắc UCT trên không gian các bước suy luận.
 
-Bản tối thiểu (crash plan mục 2.1): c = sqrt(2), k = 2 nhánh con, độ sâu tối đa 3,
-8 vòng lặp, value = verifier luật (rule_based_verifier). Chỉ nên chạy trên một
-tập con nhỏ câu hỏi (~30 câu) vì rất tốn lời gọi LLM so với ReAct/SC/BoN.
+Trực giác:
+  ReAct "tham lam" đi một đường duy nhất: một bước sai (chọn nhầm chỉ tiêu, SQL lỗi)
+  là cả lời giải hỏng. MCTS coi mỗi bước Thought+Action là một nước đi trong cây:
+    - Nút  = trạng thái hội thoại (câu hỏi + các bước + Observation đã có).
+    - Cạnh = một bước do LLM đề xuất (LLM đóng vai CHÍNH SÁCH ĐỀ XUẤT - proposal policy).
+    - Giá trị một nút = điểm verifier của lời giải hoàn chỉnh đi qua nút đó
+      (verifier đóng vai HÀM GIÁ TRỊ - value function).
+
+  Mỗi vòng lặp có 4 pha:
+    1. Selection   : từ gốc đi xuống, ở mỗi nút chọn con có UCT lớn nhất
+                     UCT(s,a) = Q(s,a) + c * sqrt( ln N(s) / N(s,a) )
+                     Q = điểm trung bình (khai thác), số hạng sau = thưởng khám phá
+                     cho nhánh ít được thử. c = √2 như ở C.3.
+    2. Expansion   : tại nút lá, gọi LLM sinh k bước con (temperature > 0 để khác nhau),
+                     chạy tool cho từng bước để có Observation.
+    3. Evaluation  : với 1 nút con mới: nếu đã là Final Answer -> chấm verifier ngay;
+                     nếu chưa -> "rollout": cho ReAct chạy tiếp đến khi trả lời, rồi chấm.
+    4. Backprop    : cộng điểm vào N, W của mọi nút trên đường về gốc.
+
+  Dừng khi hết số vòng lặp HOẶC hết ngân sách token (để so sánh công bằng ở D.3).
+  Đáp án cuối: bỏ phiếu có trọng số (theo điểm verifier) trên mọi lời giải hoàn chỉnh tìm được.
+
+Tham khảo: Kocsis & Szepesvári 2006 (UCT); Zhou et al. 2024 "Language Agent Tree Search"
+(LATS, arXiv:2310.04406) — ý tưởng gần nhất với cài đặt này.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 import random
-import re
 from dataclasses import dataclass, field
 
-from .llm_client import ChatResult
-from .sampling import normalize_answer
-from .sql_tool import sql_query
-from .doc_search import doc_search_as_observation
-from .sandbox import python_exec
-
-ACTION_RE = re.compile(r"Action:\s*(\w+)\s*\[(.*)\]", re.S)
-FINAL_RE = re.compile(r"Final Answer:\s*(.*)", re.S)
+from .engine import run_one
+from .llm_client import LLMRequest
+from .react_agent import ReactTrace, apply_step, initial_messages, react_gen
+from .sampling import verify_score, weighted_vote
 
 
 class Node:
-    def __init__(self, messages: list[dict], parent: "Node | None" = None, terminal_answer: str | None = None):
-        self.messages = messages            # lịch sử hội thoại dẫn tới node này
+    def __init__(self, messages: list[dict], trace: ReactTrace, parent: "Node | None" = None,
+                 depth: int = 0, terminal: bool = False, label: str = "ROOT"):
+        self.messages = messages      # lịch sử hội thoại dẫn tới nút này
+        self.trace = trace            # các bước đã đi trên đường gốc -> nút này
         self.parent = parent
         self.children: list[Node] = []
-        self.N = 0                           # số lần được thăm
-        self.W = 0.0                         # tổng phần thưởng tích luỹ
-        self.terminal_answer = terminal_answer  # None nếu chưa phải lá kết thúc
+        self.depth = depth
+        self.terminal = terminal      # True nếu bước cuối là Final Answer
+        self.expanded = False
+        self.N = 0                    # số lần được thăm
+        self.W = 0.0                  # tổng phần thưởng
+        self.label = label            # mô tả ngắn hành động (để in cây)
 
     @property
-    def is_terminal(self) -> bool:
-        return self.terminal_answer is not None
+    def Q(self) -> float:
+        return self.W / self.N if self.N else 0.0
 
-    def uct(self, c: float = math.sqrt(2)) -> float:
-        """Công thức UCT: khai thác (Q trung bình) + khám phá (bonus theo ln N(cha)/N(con))."""
+    def uct(self, c: float) -> float:
         if self.N == 0:
-            return float("inf")  # ưu tiên thăm node chưa từng thăm (xem mục 3.5)
-        return self.W / self.N + c * math.sqrt(math.log(self.parent.N) / self.N)
+            return float("inf")       # nút chưa thăm luôn được ưu tiên
+        return self.Q + c * math.sqrt(math.log(self.parent.N) / self.N)
+
+    def to_dict(self, max_depth: int = 10) -> dict:
+        d = {"label": self.label, "N": self.N, "Q": round(self.Q, 3), "terminal": self.terminal}
+        if self.depth < max_depth and self.children:
+            d["children"] = [ch.to_dict(max_depth) for ch in self.children]
+        return d
 
 
-def _apply_tool(db_path: str, tool_name: str, arg: str) -> str:
-    if tool_name == "sql_query":
-        return sql_query(db_path, arg).as_observation()
-    if tool_name == "python_exec":
-        r = python_exec(arg)
-        return r.output if r.ok else f"ERROR: {r.error}"
-    if tool_name == "doc_search":
-        return doc_search_as_observation(db_path, arg)
-    return "ERROR: tool không tồn tại"
+def _label(trace: ReactTrace) -> str:
+    s = trace.steps[-1] if trace.steps else {}
+    if s.get("tool"):
+        return f"{s['tool']}[{(s['arg'] or '')[:60]}]"
+    return f"FINAL {trace.answer}" if trace.answer is not None else "BAD_FORMAT"
 
 
-def _propose_steps(llm, messages: list[dict], k: int, temperature: float = 0.9) -> list[tuple[str, ChatResult]]:
-    """Expansion: sinh k bước tiếp theo bằng cách gọi LLM k lần với temperature > 0."""
-    outs = []
-    for _ in range(k):
-        result = llm.chat(messages, temperature=temperature, stop=["Observation:"])
-        outs.append((result.text, result))
-    return outs
+@dataclass
+class MCTSResult:
+    question: str
+    answer: float | None
+    chosen: ReactTrace | None
+    total_tokens: int
+    tool_calls: int
+    iterations: int
+    snapshots: list[dict] = field(default_factory=list)   # (tokens đã dùng, đáp án lúc đó) sau mỗi vòng
+    candidates: list[tuple[ReactTrace, float]] = field(default_factory=list)
+    tree: dict | None = None
+    error_codes: list[str] = field(default_factory=list)
 
 
-def mcts(
+def mcts_gen(
     question: str,
-    llm,
     db_path: str,
-    verifier,                 # hàm (ReactTrace-like, db_path) -> bool, dùng làm value function
-    system_prompt: str,
-    iterations: int = 8,
-    k: int = 2,
-    max_depth: int = 3,
+    iterations: int = 12,
+    k: int = 3,
+    max_depth: int = 4,          # độ sâu tối đa của CÂY (số bước được mở rộng bằng MCTS)
+    max_steps: int = 8,          # tổng số bước tối đa của một lời giải (cây + rollout)
     c: float = math.sqrt(2),
-) -> dict:
-    root = Node(messages=[
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": question},
-    ])
+    token_budget: int | None = None,
+    expand_temperature: float = 0.8,
+    rollout_temperature: float = 0.7,
+    seed: int = 0,
+):
+    rng = random.Random(seed)
+    root = Node(initial_messages(question), ReactTrace(question=question))
     total_tokens = 0
+    total_tool_calls = 0
+    candidates: list[tuple[ReactTrace, float]] = []
+    snapshots: list[dict] = []
+    it = 0
 
-    for _ in range(iterations):
+    for it in range(1, iterations + 1):
+        # ---------- 1) SELECTION ----------
         node = root
-        depth = 0
-        # 1) Selection: đi xuống theo UCT đến khi gặp lá chưa mở rộng hoặc node kết thúc
-        while node.children and not node.is_terminal:
-            node = max(node.children, key=lambda ch: ch.uct(c))
-            depth += 1
+        while node.children and not node.terminal:
+            unvisited = [ch for ch in node.children if ch.N == 0]
+            node = rng.choice(unvisited) if unvisited else max(node.children, key=lambda ch: ch.uct(c))
 
-        # 2) Expansion: nếu chưa kết thúc và chưa chạm độ sâu tối đa, sinh k bước con
-        if not node.is_terminal and depth < max_depth:
-            for text, result in _propose_steps(llm, node.messages, k):
-                total_tokens += result.total_tokens
-                new_messages = node.messages + [{"role": "assistant", "content": text}]
-                final_match = FINAL_RE.search(text)
-                if final_match:
-                    child = Node(new_messages, parent=node, terminal_answer=final_match.group(1).strip())
-                else:
-                    action_match = ACTION_RE.search(text)
-                    if action_match:
-                        tool_name, arg = action_match.group(1), action_match.group(2)
-                        obs = _apply_tool(db_path, tool_name, arg)
-                    else:
-                        obs = "ERROR: không đọc được Action."
-                    new_messages = new_messages + [{"role": "user", "content": f"Observation: {obs}"}]
-                    child = Node(new_messages, parent=node)
-                node.children.append(child)
-            if node.children:
-                node = random.choice(node.children)
+        # ---------- 2) EXPANSION ----------
+        if not node.terminal and not node.expanded and node.depth < max_depth:
+            node.expanded = True
+            results = yield LLMRequest(node.messages, temperature=expand_temperature,
+                                       stop=["Observation:"], n=k)
+            for r in results:
+                tr = copy.deepcopy(node.trace)
+                tr.add_usage(r)
+                total_tokens += r.total_tokens
+                before_tools = tr.tool_calls
+                done, obs = apply_step(tr, r.text, db_path)
+                total_tool_calls += tr.tool_calls - before_tools
+                msgs = node.messages + [{"role": "assistant", "content": r.text}]
+                if not done:
+                    msgs = msgs + [{"role": "user", "content": f"Observation: {obs}"}]
+                node.children.append(Node(msgs, tr, parent=node, depth=node.depth + 1,
+                                          terminal=done, label=_label(tr)))
+            node = rng.choice(node.children)
 
-        # 3) Evaluation: chấm điểm node bằng verifier (0 hoặc 1), xem mục 3.5
-        reward = 0.0
-        if node.is_terminal:
-            fake_trace = type("T", (), {"answer": node.terminal_answer, "steps": [
-                {"observation": m["content"]} for m in node.messages if m["role"] == "user"
-            ]})
-            reward = 1.0 if verifier(fake_trace, db_path) else 0.0
+        # ---------- 3) EVALUATION ----------
+        if node.terminal:
+            value = verify_score(node.trace, db_path)
+            candidates.append((node.trace, value))
+        else:
+            # Rollout: ReAct chạy tiếp từ nút này đến khi có Final Answer (hoặc hết bước).
+            start = copy.deepcopy(node.trace)
+            tokens_before, tools_before = start.tokens, start.tool_calls
+            rtrace = yield from react_gen(
+                question, db_path, max_steps=max(1, max_steps - node.depth),
+                temperature=rollout_temperature, start_messages=node.messages, trace=start,
+            )
+            total_tokens += rtrace.tokens - tokens_before
+            total_tool_calls += rtrace.tool_calls - tools_before
+            value = verify_score(rtrace, db_path) if rtrace.answer is not None else 0.0
+            if rtrace.answer is not None:
+                candidates.append((rtrace, value))
 
-        # 4) Backpropagation: cộng dồn ngược lên các node cha
-        while node is not None:
-            node.N += 1
-            node.W += reward
-            node = node.parent
+        # ---------- 4) BACKPROPAGATION ----------
+        n = node
+        while n is not None:
+            n.N += 1
+            n.W += value
+            n = n.parent
 
-    # Chọn lá kết thúc có Q cao nhất đã tìm thấy (duyệt toàn cây)
-    best_terminal, best_q = None, -1.0
-    stack = [root]
-    while stack:
-        n = stack.pop()
-        if n.is_terminal and n.N > 0 and n.W / n.N > best_q:
-            best_terminal, best_q = n, n.W / n.N
-        stack.extend(n.children)
+        ans, _ = weighted_vote([t for t, _ in candidates], [s for _, s in candidates])
+        snapshots.append({"iteration": it, "tokens": total_tokens, "tool_calls": total_tool_calls, "answer": ans})
+        if token_budget is not None and total_tokens >= token_budget:
+            break
 
-    return {
-        "answer": normalize_answer(best_terminal.terminal_answer) if best_terminal else None,
-        "root": root,
-        "total_tokens": total_tokens,
-    }
+    ans, chosen = weighted_vote([t for t, _ in candidates], [s for _, s in candidates])
+    errors = sorted({e for t, _ in candidates for e in t.error_codes})
+    return MCTSResult(question=question, answer=ans, chosen=chosen, total_tokens=total_tokens,
+                      tool_calls=total_tool_calls, iterations=it, snapshots=snapshots,
+                      candidates=candidates, tree=root.to_dict(), error_codes=errors)
+
+
+def mcts(question: str, llm, db_path: str, **kwargs) -> MCTSResult:
+    """Chạy MCTS cho MỘT câu hỏi (tiện để thử / in cây)."""
+    return run_one(mcts_gen(question, db_path, **kwargs), llm)
+
+
+def print_tree(tree: dict, indent: int = 0, max_depth: int = 3) -> None:
+    """In cây MCTS dạng thụt lề: N = số lần thăm, Q = điểm trung bình."""
+    print("  " * indent + f"- [{tree['N']} | Q={tree['Q']}] {tree['label']}")
+    if indent < max_depth:
+        for ch in tree.get("children", []):
+            print_tree(ch, indent + 1, max_depth)

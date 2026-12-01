@@ -7,3 +7,6 @@ data/sample.db
 data/questions.jsonl
 data/traces/
 eval/questions.jsonl
+results/*_quick/
+results/*_sim*/
+de18_results_*.zip
