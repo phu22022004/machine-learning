@@ -37,13 +37,34 @@ python data/seed_sample_data.py          # tạo data/sample.db với dữ liệ
 python -m pytest tests/ -v               # chạy test, dùng FakeLLMClient
 ```
 
-## Chạy với model thật (sau khi có vLLM/Ollama)
+## Chạy với model thật
 
-1. Bật server OpenAI-compatible, ví dụ:
-   `vllm serve Qwen/Qwen2.5-7B-Instruct-AWQ --port 8000`
-   hoặc `ollama run qwen2.5:7b`
-2. Sửa `src/config.py` cho đúng `base_url` và `model`.
-3. Chạy `python -m src.react_agent --db data/sample.db --question "..."`.
+GPU nhóm hiện có: **NVIDIA GeForce GTX 1650, 4096 MiB VRAM** (kiểm tra 1/12/2026). 4GB VRAM
+**không đủ** cho Qwen2.5-7B kể cả bản lượng tử hoá 4-bit (AWQ cần ~5GB) — đề xuất 7B trong tài
+liệu kế hoạch chỉ dùng được khi chạy trên Google Colab (GPU T4, 16GB), không dùng được trên máy này.
+
+### Cách 1 — Ollama trên máy có GPU 1650 (khuyên dùng, cài đơn giản nhất trên Windows)
+
+1. Cài Ollama: https://ollama.com/download
+2. Chạy: `ollama pull qwen2.5:3b` (bản quantize mặc định, ~2 GB, vừa VRAM 4GB)
+3. Cấu hình mặc định trong `src/config.py` đã trỏ sẵn tới Ollama (`localhost:11434/v1`,
+   model `qwen2.5:3b`) — không cần sửa gì nếu dùng đúng model này.
+4. Chạy thử: `python -m src.react_agent --db data/sample.db --question "..."`
+
+Nếu `qwen2.5:3b` vẫn chậm/đầy VRAM (còn ứng dụng khác dùng GPU), thử `qwen2.5:1.5b` nhỏ hơn
+nữa, sửa `model` trong `src/config.py` tương ứng.
+
+### Cách 2 — vLLM trên Google Colab (dùng khi cần model 7B để so sánh chất lượng)
+
+```bash
+pip install vllm
+vllm serve Qwen/Qwen2.5-7B-Instruct-AWQ --port 8000
+```
+
+Sửa `src/config.py`: `base_url="http://localhost:8000/v1"`, `model="Qwen/Qwen2.5-7B-Instruct-AWQ"`
+(hoặc dùng ngrok/cloudflared để gọi từ máy cá nhân vào Colab nếu cần). Vì MCTS và best-of-n
+với n lớn gọi LLM rất nhiều lần, nên chạy các thí nghiệm nặng (D.3) trên Colab, chạy ReAct đơn
+giản (A.1) trên máy GTX 1650 cũng được.
 
 ## Ghi chú quan trọng — đọc trước khi dùng cho báo cáo thật
 
