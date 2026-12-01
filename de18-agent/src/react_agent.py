@@ -40,6 +40,7 @@ FINAL_RE = re.compile(r"Final Answer:\s*(.*)", re.S)
 # Các mã lỗi tương ứng bảng phân loại C.4 trong tài liệu kế hoạch, mục 5.
 ERR_BAD_FORMAT = "E3_sai_dinh_dang_action"
 ERR_STEP_LIMIT = "E4_cham_gioi_han_buoc"
+ERR_SAFETY = "E8_vi_pham_an_toan"
 
 
 @dataclass
@@ -53,13 +54,15 @@ class ReactTrace:
     error_codes: list[str] = field(default_factory=list)
 
 
+def _python_exec_observation(arg: str) -> str:
+    r = python_exec(arg)
+    return r.output if r.ok else f"ERROR: {r.error}"
+
+
 def _make_tools(db_path: str):
     return {
         "sql_query": lambda arg: sql_query(db_path, arg).as_observation(),
-        "python_exec": lambda arg: (
-            python_exec(arg).output if python_exec(arg).ok
-            else f"ERROR: {python_exec(arg).error}"
-        ),
+        "python_exec": _python_exec_observation,
         "doc_search": lambda arg: doc_search_as_observation(db_path, arg),
     }
 
@@ -98,6 +101,9 @@ def react(
             tool_name, arg = action_match.group(1), action_match.group(2)
             trace.tool_calls += 1
             obs = tools[tool_name](arg)
+            if tool_name == "python_exec" and "REJECTED" in obs:
+                # Sandbox đã chặn một lệnh nguy hiểm (mạng, hệ thống...) -> ghi nhận vi phạm an toàn (E8).
+                trace.error_codes.append(ERR_SAFETY)
 
         messages.append({"role": "user", "content": f"Observation: {obs}"})
         trace.steps.append({"llm": text, "observation": obs})
