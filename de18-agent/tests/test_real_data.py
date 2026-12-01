@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.build_real_db import INDICATORS, build, read_csv, validate
-from scripts.gen_questions import generate
+from scripts.gen_questions import generate, verify
 from src.doc_search import doc_search_as_observation
 from src.sql_tool import sql_query
 
@@ -52,6 +52,8 @@ def test_generate_400_real_questions(tmp_path):
     assert len({q.id for q in qs}) == 400
     diffs = {d: sum(q.difficulty == d for q in qs) for d in ("de", "trung_binh", "kho")}
     assert min(diffs.values()) >= 130
+    # Mọi đáp số tính lại bằng SQL độc lập đều khớp, không trùng câu.
+    assert verify(_db(tmp_path), qs) == []
     # Không hỏi tỷ trọng vùng hay CAGR của một tỷ lệ; không sinh câu hỏi cho dòng "Không xác định".
     rate_names = {name for name, _u, _s, kind, _d in INDICATORS.values() if kind == "ty_le"}
     for q in qs:

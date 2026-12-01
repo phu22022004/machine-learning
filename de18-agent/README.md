@@ -45,7 +45,7 @@ python -m pytest tests/ -v               # chạy test, dùng FakeLLMClient
 ```bash
 cd de18-agent
 python data/build_real_db.py     # tạo data/real.db từ data/real/ngtk2025_vung.csv, kiểm tra tổng vùng = cả nước
-python -m scripts.gen_questions --db data/real.db --out data/questions.jsonl --limit 400
+python -m scripts.gen_questions --db data/real.db --out eval/questions.jsonl --limit 400
 ```
 
 - **Nguồn:** Niên giám Thống kê quốc gia 2025, Cục Thống kê, xuất bản 7/2026
@@ -66,6 +66,9 @@ python -m scripts.gen_questions --db data/real.db --out data/questions.jsonl --l
 - **Câu hỏi:** template phụ thuộc loại chỉ tiêu (`indicators.kind`): tỷ trọng vùng chỉ hỏi với
   đại lượng cộng dồn; với tỷ lệ (%, ‰...) hỏi chênh lệch (điểm %) thay vì "% tăng trưởng", và
   không hỏi CAGR. Lấy mẫu 400 câu chia đều 3 mức khó, xoay vòng giữa các template (seed 42).
+- **Kiểm chứng đáp số:** mỗi câu kèm 1 câu `sql` tính lại đáp số trực tiếp trên CSDL;
+  `python -m scripts.gen_questions --db data/real.db --verify-only eval/questions.jsonl` chạy lại
+  toàn bộ và báo lỗi nếu lệch, trùng câu, hoặc thiếu nguồn.
 
 ## Chạy với model thật
 

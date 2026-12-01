@@ -4,8 +4,8 @@ bảng accuracy, tool call, token, latency, vi phạm an toàn — đúng các c
 nêu ở tài liệu kế hoạch mục 6.5 / D.4.
 
 Luồng dùng:
-  1. scripts/gen_questions.py sinh bộ câu hỏi -> data/questions.jsonl
-     (mỗi dòng: {"id", "question", "answer", "source_ids", "difficulty"})
+  1. scripts/gen_questions.py sinh bộ câu hỏi -> eval/questions.jsonl
+     (mỗi dòng: {"id", "question", "answer", "source_ids", "difficulty", "template", "category", "sql"})
   2. run_method() chạy một phương pháp (prompt đơn/ReAct/SC/BoN/MCTS) trên bộ câu hỏi,
      ghi trace ra data/traces/<method>.jsonl
   3. summarize() đọc các file trace, so khớp với đáp án chuẩn, in bảng tổng hợp.
@@ -166,7 +166,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default="data/sample.db")
-    parser.add_argument("--questions", default="data/questions.jsonl")
+    parser.add_argument("--questions", default="eval/questions.jsonl")
     parser.add_argument("--methods", nargs="+", default=["single", "react"])
     parser.add_argument("--fake", action="store_true")
     args = parser.parse_args()

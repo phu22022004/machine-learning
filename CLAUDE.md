@@ -60,7 +60,7 @@ cách chạy với Ollama thật.
 
 1. ~~**D.1 — Dữ liệu thật**~~ — XONG, xem mục trạng thái ở trên.
 2. **D.2 — 400 câu hỏi thật:** `python data/build_real_db.py` rồi `python -m scripts.gen_questions
-   --db data/real.db --out data/questions.jsonl --limit 400` (đã chạy được), còn duyệt tay ~30 câu.
+   --db data/real.db --out eval/questions.jsonl --limit 400` (đã chạy được), còn duyệt tay ~30 câu.
 3. **Kết nối model thật:** cài Ollama, `ollama pull qwen2.5:3b`, kiểm tra `python -m
    src.react_agent --db data/real.db --question "..."` chạy đúng.
 4. **D.3/D.4 — Chạy thí nghiệm:** dùng `src/eval_harness.py` chạy cả 5 phương pháp (prompt
@@ -75,6 +75,6 @@ cách chạy với Ollama thật.
 - Không viết tay đáp số câu hỏi — luôn tính bằng code từ CSDL.
 - Không sửa `sandbox.py` để cho phép mạng — tool `python_exec` phải luôn chạy cô lập.
 - Chạy `python -m pytest de18-agent/tests/ -v` trước khi commit, đảm bảo không phá test cũ.
-- `data/sample.db`, `data/questions.jsonl`, `data/traces/` là file sinh ra, đã có trong
+- `data/sample.db`, `data/real.db`, `eval/questions.jsonl`, `data/traces/` là file sinh ra, đã có trong
   `.gitignore` — không commit các file này (nhất là khi đã có dữ liệu thật, để tránh nhầm
   dữ liệu mẫu với dữ liệu thật, và tránh file CSDL lớn trong git).
